@@ -1,5 +1,4 @@
 # Lasseoxholm.github.io
-<!DOCTYPE html>
 <html lang="da">
 <head>
   <meta charset="UTF-8" />
