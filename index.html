@@ -6,6 +6,10 @@
   <title></title>
 
   <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+    }
+
     body {
       margin: 0;
       background: #f1eee6;
@@ -14,6 +18,20 @@
       height: 100vh;
       overflow: hidden;
       display: flex;
+      flex-direction: column;
+    }
+
+    .header {
+      text-align: center;
+      padding-top: 60px;
+      font-size: 42px;
+      letter-spacing: 4px;
+      opacity: 0.5;
+    }
+
+    .wrapper {
+      flex: 1;
+      display: flex;
       justify-content: center;
       align-items: center;
     }
@@ -21,7 +39,7 @@
     .terminal {
       width: 90%;
       max-width: 700px;
-      height: 70vh;
+      height: 60vh;
       display: flex;
       flex-direction: column;
       justify-content: flex-end;
@@ -65,12 +83,7 @@
       align-items: center;
       border-top: 1px solid rgba(0, 0, 0, 0.05);
       padding-top: 12px;
-    }
-
-    .prompt {
-      margin-right: 8px;
-      opacity: 0.28;
-      user-select: none;
+      gap: 8px;
     }
 
     input {
@@ -79,25 +92,34 @@
       outline: none;
       color: #3a3a3a;
       font-family: inherit;
-      font-size: 18px;
+      font-size: 16px;
       width: 100%;
       caret-color: transparent;
-      padding: 0;
-      margin: 0;
-    }
-
-    input::placeholder {
-      color: #8f897d;
     }
 
     .cursor {
       width: 7px;
       height: 17px;
       background: #3a3a3a;
-      margin-left: 4px;
       animation: blink 1.4s steps(1) infinite;
       opacity: 0.55;
       flex-shrink: 0;
+    }
+
+    .send {
+      border: none;
+      background: transparent;
+      color: #7a7468;
+      font-family: inherit;
+      font-size: 14px;
+      cursor: pointer;
+      padding: 4px 6px;
+      opacity: 0.6;
+      transition: opacity 0.3s;
+    }
+
+    .send:hover {
+      opacity: 1;
     }
 
     @keyframes blink {
@@ -107,71 +129,74 @@
     }
 
     @media (max-width: 600px) {
-      input,
-      .entry {
-        font-size: 16px;
+      .header {
+        font-size: 28px;
+        padding-top: 40px;
       }
 
       .terminal {
-        height: 80vh;
-      }
-
-      .history {
-        padding-top: 20px;
+        height: 70vh;
       }
     }
   </style>
 </head>
 <body>
-  <div class="terminal">
-    <div class="history" id="history"></div>
 
-    <div class="line">
-      <span class="prompt">></span>
-      <input type="text" id="input" autofocus />
-      <div class="cursor"></div>
+  <div class="header">moments</div>
+
+  <div class="wrapper">
+    <div class="terminal">
+      <div class="history" id="history"></div>
+
+      <div class="line">
+        <div class="cursor"></div>
+        <input type="text" id="input" autofocus />
+        <button class="send" id="send">send</button>
+      </div>
     </div>
   </div>
 
   <script>
     const input = document.getElementById("input");
     const history = document.getElementById("history");
+    const sendBtn = document.getElementById("send");
+
+    function submitText() {
+      const text = input.value.trim();
+      if (!text) return;
+
+      const entry = document.createElement("div");
+      entry.className = "entry";
+      entry.textContent = text;
+      history.appendChild(entry);
+
+      while (history.children.length > 6) {
+        history.removeChild(history.firstChild);
+      }
+
+      setTimeout(() => {
+        entry.classList.add("fade");
+      }, 2200);
+
+      setTimeout(() => {
+        entry.remove();
+      }, 8600);
+
+      input.value = "";
+    }
 
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter") {
-        const text = input.value.trim();
-        if (!text) return;
-
-        const entry = document.createElement("div");
-        entry.className = "entry";
-        entry.textContent = text;
-        history.appendChild(entry);
-
-        while (history.children.length > 6) {
-          history.removeChild(history.firstChild);
-        }
-
-        setTimeout(() => {
-          entry.classList.add("fade");
-        }, 2200);
-
-        setTimeout(() => {
-          if (entry.parentNode) {
-            entry.remove();
-          }
-        }, 8600);
-
-        input.value = "";
+        submitText();
       }
     });
+
+    sendBtn.addEventListener("click", submitText);
 
     document.addEventListener("click", () => {
       input.focus();
     });
-
-    setTimeout(() => {
-      input.placeholder = "skriv noget du lagde mærke til";
-    }, 4500);
   </script>
+
 </body>
 </html>
