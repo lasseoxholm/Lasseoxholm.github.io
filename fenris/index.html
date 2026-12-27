@@ -12,7 +12,7 @@
 <meta name="robots" content="noindex">
 <style>
 /* Én palet i begge temaer. Blå er kun LED'en og valgte ting. */
-:root{color-scheme:dark;--bg:#0f0f10;--ink:#f3f2ef;--soft:#a9a7a2;--line:#2b2b2d;--led:#4c9dff}
+:root{color-scheme:dark;--bg:#0f0f10;--ink:#f3f2ef;--soft:#a9a7a2;--line:#2b2b2d;--led:#4c9dff;--gold:#e9d9b8;--ring:conic-gradient(from 210deg,#fff8e8,#cdb993 14%,#f6ead2 27%,#b7a37d 42%,#efe0c3 55%,#c2ae88 70%,#fffaf0 84%,#d3c09b 93%,#fff8e8)}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 'Albert Sans',system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
@@ -34,7 +34,7 @@ button:disabled{opacity:.4;cursor:default}a{color:inherit;text-decoration:none}
 .btn{min-height:46px;border-radius:23px;box-shadow:inset 0 0 0 1px #56565a;padding:6px 16px;text-align:center;font-weight:500}
 .sw{appearance:none;width:52px;height:32px;flex:none;margin:0;border-radius:16px;background:#4a4a4e;position:relative;cursor:pointer;transition:background .15s}
 .sw::after{content:"";position:absolute;inset:3px auto 3px 3px;width:26px;border-radius:50%;background:#fff;transition:transform .15s}
-.sw:checked{background:#2478dd}.sw:checked::after{transform:translateX(20px)}.sw:disabled{opacity:.4}
+.sw:checked{background:#cdb993}.sw:checked::after{transform:translateX(20px);background:#0b0b0c}.sw:disabled{opacity:.4}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -61,7 +61,7 @@ button:disabled{opacity:.4;cursor:default}a{color:inherit;text-decoration:none}
 #dial{--k:28px}#led{--k:24px}
 #dial::before,#fill,#led::before,#led i{content:"";position:absolute;top:calc(50% - 2px);height:4px;border-radius:2px;left:0}
 #dial::before,#led::before{right:0;background:#0a0a0b;box-shadow:0 1px 0 #ffffff24}#fill,#led i{background:linear-gradient(90deg,#a8977a,#f1e3c8)}
-#knob,#led b{position:absolute;top:calc(50% - var(--k)/2);width:var(--k);height:var(--k);margin-left:calc(var(--k)/-2);border-radius:50%;background:conic-gradient(from 210deg,#fff8e8,#cdb993 14%,#f6ead2 27%,#b7a37d 42%,#efe0c3 55%,#c2ae88 70%,#fffaf0 84%,#d3c09b 93%,#fff8e8);box-shadow:0 0 0 .5px #0009,0 4px 8px #000c,0 1px 2px #000a;transition:transform .15s}
+#knob,#led b{position:absolute;top:calc(50% - var(--k)/2);width:var(--k);height:var(--k);margin-left:calc(var(--k)/-2);border-radius:50%;background:var(--ring);box-shadow:0 0 0 .5px #0009,0 4px 8px #000c,0 1px 2px #000a;transition:transform .15s}
 #knob::before,#led b::before{content:"";position:absolute;inset:calc(var(--k)*.13);border-radius:50%;background:#0b0b0c;box-shadow:0 0 0 .5px #0008}
 #led::before{background:#303033;box-shadow:none}
 .held #knob,.held b{transform:scale(1.12)}
@@ -100,7 +100,7 @@ button:disabled{opacity:.4;cursor:default}a{color:inherit;text-decoration:none}
 #tiles button{position:relative;border-radius:14px;background:#1b1b1d;padding:12px 14px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-weight:500}
 #tiles button:first-child,#tiles button:last-child{grid-column:1/-1}
 #tiles svg{width:100%;height:45%;overflow:visible}#tiles path{fill:none;stroke:#77777c;stroke-width:2;vector-effect:non-scaling-stroke}
-#tiles [aria-pressed=true]{background:#f3f2ef;color:#0f0f10}#tiles [aria-pressed=true] path{stroke:#1767c4;stroke-width:3}
+#tiles [aria-pressed=true]{background:#f3f2ef;color:#0f0f10}#tiles [aria-pressed=true] path{stroke:#8a6f42;stroke-width:3}
 </style>
 <section class="pg" id="p-lyd" hidden>
  <div class="top"><a href="#hjem" aria-label="Tilbage"></a><h1>Lyd</h1></div>
@@ -111,15 +111,19 @@ button:disabled{opacity:.4;cursor:default}a{color:inherit;text-decoration:none}
 
 <style>
 #desk{flex:1;min-height:190px;display:grid;grid-template-columns:repeat(5,1fr);grid-template-rows:44px minmax(0,1fr) 42px;position:relative;user-select:none;-webkit-user-select:none}
-#desk output{grid-row:1;text-align:center;font-size:20px;font-weight:500;font-variant-numeric:tabular-nums}
+#desk output{grid-row:1;text-align:center;font:600 30px/1 'Barlow Condensed','Arial Narrow',sans-serif;font-variant-numeric:tabular-nums}
 #desk>span{grid-row:3;text-align:center;font-size:14px;color:var(--soft);padding-top:20px}
 .fader{grid-row:2;position:relative;touch-action:none;cursor:ns-resize;width:54px;justify-self:center;border-radius:8px}
-.fader::before{content:"";position:absolute;left:26px;top:0;bottom:0;width:2px;background:#4a4a4e}
-.fader i{position:absolute;left:7px;right:7px;height:26px;margin-top:-13px;border-radius:5px;background:linear-gradient(#f4f4f4,#a9aaad);box-shadow:0 3px 8px #000a}
-.fader i::after{content:"";position:absolute;left:0;right:0;top:12px;height:2px;background:#1a1a1b}
-#desk.off .fader,#desk.off #curve,#desk.off output{opacity:.45}
+.fader::before,.fader u{content:"";position:absolute;left:25px;width:4px;border-radius:2px}
+.fader::before{top:0;bottom:0;background:#303033}
+.fader u{background:linear-gradient(#f1e3c8,#a8977a)}
+/* Samme ring som lydstyrke og lys. Linjen er fyldt mellem 0 dB og grebet */
+.fader i{position:absolute;z-index:1;left:12px;width:30px;height:30px;margin-top:-15px;border-radius:50%;background:var(--ring);box-shadow:0 0 0 .5px #0009,0 4px 8px #000c,0 1px 2px #000a;transition:transform .15s}
+.fader i::after{content:"";position:absolute;inset:4px;border-radius:50%;background:#0b0b0c;box-shadow:0 0 0 .5px #0008}
+.fader.held i{transform:scale(1.12)}
+#desk.off #curve,#desk.off output{opacity:.45}#desk.off .fader{filter:brightness(.5)}
 #curve{grid-area:2/1/3/6;width:100%;height:100%;overflow:visible;pointer-events:none}
-#curve path{fill:none;stroke:var(--led);stroke-width:2.5;vector-effect:non-scaling-stroke}#curve line{stroke:#6a6a6e;stroke-dasharray:3 6;vector-effect:non-scaling-stroke}
+#curve path{fill:none;stroke:var(--gold);stroke-opacity:.5;stroke-width:1.5;vector-effect:non-scaling-stroke}#curve line{stroke:#6a6a6e;stroke-dasharray:3 6;vector-effect:non-scaling-stroke}
 </style>
 <section class="pg" id="p-custom" hidden>
  <div class="top"><a href="#lyd" aria-label="Tilbage"></a><h1>Egen</h1><button class="btn" id="zero" style="margin:0 8px 0 auto">Nulstil</button><input class="sw" type="checkbox" role="switch" id="eqon2" aria-label="Equalizer"></div>
@@ -207,12 +211,12 @@ $('t-cus').onclick = () => { ctl.set({ eq: custom.slice(), eqOn: true }); locati
 /* Skydere */
 const setCustom = eq => { custom = eq; mem.set('fenris-custom', eq); ctl.set({ eq: eq.slice() }); };
 F.BANDS.forEach((name, i) => {
-  $('desk').insertAdjacentHTML('beforeend', `<output id="o${i}" style="grid-column:${i + 1}"></output><div class="fader" id="f${i}" style="grid-column:${i + 1}" role="slider" tabindex="0" aria-orientation="vertical" aria-valuemin="${F.EQ_MIN}" aria-valuemax="${F.EQ_MAX}" aria-label="${name}"><i></i></div><span style="grid-column:${i + 1}">${name}</span>`);
+  $('desk').insertAdjacentHTML('beforeend', `<output id="o${i}" style="grid-column:${i + 1}"></output><div class="fader" id="f${i}" style="grid-column:${i + 1}" role="slider" tabindex="0" aria-orientation="vertical" aria-valuemin="${F.EQ_MIN}" aria-valuemax="${F.EQ_MAX}" aria-label="${name}"><i></i><u></u></div><span style="grid-column:${i + 1}">${name}</span>`);
   const f = $('f' + i); let y0, v0, held = false;
   const put = v => { const s = ctl.state; if (!s) return; v = Math.min(F.EQ_MAX, Math.max(F.EQ_MIN, Math.round(v))); const eq = s.eq.slice(); if (eq[i] === v) return; eq[i] = v; if (held) ctl.hold('eq' + i, v); setCustom(eq); };
-  f.onpointerdown = e => { const s = ctl.state; if (!s) return; f.setPointerCapture(e.pointerId); y0 = e.clientY; v0 = s.eq[i]; held = true; ctl.hold('eq' + i, v0); };
+  f.onpointerdown = e => { const s = ctl.state; if (!s) return; f.setPointerCapture(e.pointerId); y0 = e.clientY; v0 = s.eq[i]; held = true; f.classList.add('held'); ctl.hold('eq' + i, v0); };
   f.onpointermove = e => { if (held) put(v0 - (e.clientY - y0) / (f.clientHeight / SPAN)); };
-  f.onpointerup = f.onpointercancel = () => { if (held) { held = false; ctl.release('eq' + i); } };
+  f.onpointerup = f.onpointercancel = () => { if (held) { held = false; f.classList.remove('held'); ctl.release('eq' + i); } };
   f.onkeydown = e => { const s = ctl.state; if (!s) return; const n = s.eq[i], v = { ArrowUp: n + 1, ArrowRight: n + 1, ArrowDown: n - 1, ArrowLeft: n - 1, Home: F.EQ_MIN, End: F.EQ_MAX }[e.key]; if (v !== undefined) { e.preventDefault(); put(v); } };
 });
 $('zero').onclick = () => setCustom([0,0,0,0,0]);
@@ -274,7 +278,7 @@ function render() {
   $('eqt').textContent = s.eqOn ? eqName(s.eq) : s.eq.some(x => x) ? 'Husker ' + eqName(s.eq) : 'Slået fra';
   $('eqn').textContent = !s.eqOn ? 'Equalizeren er slået fra. Værdierne huskes.' : s.loudOn ? 'Loudness er slået til og lægges til i højttaleren.' : '−12 til +3 dB';
   const eq = s.eq;
-  eq.forEach((x, i) => { const f = $('f' + i); $('o' + i).textContent = db(x); f.firstChild.style.top = (F.EQ_MAX - x) / SPAN * 100 + '%'; f.setAttribute('aria-valuenow', x); f.setAttribute('aria-valuetext', db(x) + ' dB'); });
+  eq.forEach((x, i) => { const f = $('f' + i); $('o' + i).textContent = db(x); const at = v => (F.EQ_MAX - v) / SPAN * 100 + '%'; f.firstChild.style.top = at(x); f.lastChild.style.top = at(Math.max(x, 0)); f.lastChild.style.height = Math.abs(x) / SPAN * 100 + '%'; f.setAttribute('aria-valuenow', x); f.setAttribute('aria-valuetext', db(x) + ' dB'); });
   document.querySelector('#curve path').setAttribute('d', path(eq));
   [...$('src').children].forEach(b => { b.setAttribute('aria-pressed', !sw && +b.dataset.k === s.source); b.disabled = !!sw || s.source == null; b.classList.toggle('wait', !!sw && +b.dataset.k === sw.to); });
   $('srct').textContent = sw ? 'Skifter til ' + name(sw.to) + '. Det kan tage et par sekunder.' : s.source ? 'Forsvinder forbindelsen, så vælg Bluetooth på højttaleren for at finde den igen.' : 'Forbindelsen til appen kan forsvinde på andre kilder end Bluetooth.';
