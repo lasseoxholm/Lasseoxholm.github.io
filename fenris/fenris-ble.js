@@ -93,7 +93,20 @@
 
   /* Rigtig forbindelse. Samme metoder som DemoSpeaker i fenris-demo.js. */
   class BleSpeaker {
-    constructor() { this.device = null; this.onlost = null; this.control = null; this.known = new WeakSet(); this.run = 0; this.live = 0; }
+    constructor() { this.device = null; this.onlost = null; this.control = null; this.known = new WeakSet(); this.run = 0; this.live = null; this.open = new Map(); }
+    // Husker hver Bluetooth-handling pr. enhed, til den virkelig er slut, også efter afbrydelse og timeout.
+    _track(device, p) {
+      const set = this.open.get(device) || new Set(); this.open.set(device, set);
+      const q = p.then(() => {}, () => {}).then(() => { set.delete(q); });
+      set.add(q); return p;
+    }
+    // PolyBLE opgiver selv igangværende handlinger ved afbrydelse, men ikke hvis siden er åben i to faner.
+    async _idle(device) {
+      const set = this.open.get(device);
+      if (!set || !set.size) return;
+      try { await timeout(Promise.all([...set]), HANG_MS, ''); }
+      catch (_) { throw fail('busy', 'Den forrige Bluetooth-handling er ikke afsluttet. Genindlæs siden, og prøv igen.'); }
+    }
     _use(device) {
       this.device = device;
       if (this.known.has(device)) return;
@@ -101,7 +114,7 @@
       device.addEventListener('gattserverdisconnected', () => {
         // Et forsinket signal fra en gammel forbindelse må ikke lukke den nye
         if (this.device !== device || device.gatt.connected) return;
-        this.live = 0; if (this.onlost) this.onlost();
+        this.live = null; if (this.onlost) this.onlost();
       });
     }
     // Finder højttaleren fra sidst uden at vise listen. PolyBLE husker godkendte enheder pr. adresse.
@@ -138,13 +151,15 @@
           throw e;
         }
       }
-      const device = this.device; this.live = run; this.control = null;
+      const device = this.device; this.control = null;
       const current = () => { if (run !== this.run) throw fail('stale', 'Forsøget blev afbrudt.'); };
+      await this._idle(device); current();
+      this.live = device;              // enheden, som det nyeste forsøg eller den aktuelle forbindelse bruger
       try {
         const setup = (async () => {
           const server = await device.gatt.connect();
-          // Lykkes et opgivet forsøg alligevel, lukkes det, medmindre et nyere bruger enheden
-          if (run !== this.run && !this.live) { try { device.gatt.disconnect(); } catch (_) {} }
+          // Lykkes et opgivet forsøg alligevel, lukkes det, medmindre et nyere bruger netop den enhed
+          if (run !== this.run && this.live !== device) { try { device.gatt.disconnect(); } catch (_) {} }
           current();
           const service = await server.getPrimaryService(SERVICE); current();
           let control = null;
@@ -152,11 +167,11 @@
           catch (e) { if (e.name !== 'NotFoundError') throw e; }
           current(); this.control = control;
         })();
-        setup.catch(() => {});
+        this._track(device, setup).catch(() => {});
         await timeout(setup, CONNECT_MS, 'Højttaleren svarede ikke.');
       } catch (e) {
         if (run === this.run) {
-          this.run++; this.live = 0; this.device = null;   // næste tryk søger forfra
+          this.run++; this.live = null; this.device = null;   // næste tryk søger forfra
           try { device.gatt.disconnect(); } catch (_) {}
         }
         throw typeof e.code === 'string' ? e : fail('notfound', 'Højttaleren kunne ikke nås.');
@@ -164,15 +179,15 @@
       return { control: !!this.control };
     }
     disconnect() {
-      this.run++; this.live = 0; this.control = null;
+      this.run++; this.live = null; this.control = null;
       if (this.device) { try { this.device.gatt.disconnect(); } catch (_) {} }
     }
     // Uden timeout her: Controller skal vide, hvornår selve Bluetooth-handlingen er slut.
-    readControl() { return this.control.readValue(); }
+    readControl() { return this._track(this.device, this.control.readValue()); }
     // Skrivning med svar, så en ATT-fejl (0x13) når frem. Ældre browsere har kun writeValue.
     async writeControl(b) {
       const c = this.control;
-      try { await (c.writeValueWithResponse ? c.writeValueWithResponse(b) : c.writeValue(b)); }
+      try { await this._track(this.device, c.writeValueWithResponse ? c.writeValueWithResponse(b) : c.writeValue(b)); }
       catch (e) { throw typeof e.code === 'string' ? e : fail('rejected', 'højttaleren tog ikke imod den'); }
     }
   }
@@ -186,11 +201,11 @@
     constructor(speaker, emit) {
       this.sp = speaker; this.emit = emit;
       this.real = null; this.pending = {}; this.sending = null; this.held = {};
-      this.switching = null;           // { to, at }: kildeskift, som højttaleren ikke har bekræftet
-      this.wait = null;                // lydstyrke, som højttaleren endnu ikke er nået til
+      this.switching = null;           // { to, at, last }: kildeskift uden bekræftelse. last = seneste gode læsning
+      this.check = null;               // { volume, good, bad }: sendt lydstyrke, der mangler bekræftelse
       this.online = false; this.canControl = false;
       this.timer = 0; this.tail = Promise.resolve();
-      this.session = 0; this.busy = 0; this.polling = 0; this.badReads = 0; this.connecting = null;
+      this.session = 0; this.polling = 0; this.badReads = 0; this.connecting = null;
       speaker.onlost = () => this._lost();
     }
     // Værdien, som brugeren skal se: højttalerens plus det, der endnu ikke er sendt.
@@ -199,7 +214,7 @@
       if (!this.real) return null;
       const s = Object.assign({}, this.real, this.sending, this.pending), h = this.held;
       s.source = this.real.source;     // kilden vises først som skiftet, når højttaleren svarer det
-      if (this.wait != null && !('volume' in this.pending) && !(this.sending && 'volume' in this.sending)) s.volume = this.wait;
+      if (this.check && !('volume' in this.pending) && !(this.sending && 'volume' in this.sending)) s.volume = this.check.volume;
       s.eq = s.eq.map((v, i) => h['eq' + i] == null ? v : h['eq' + i]);
       for (const k of ['volume', 'ledLevel']) if (h[k] != null) s[k] = h[k];
       return s;
@@ -213,7 +228,7 @@
       return new Promise((yes, no) => {
         this.tail = this.tail.then(async () => {
           if (n !== this.session || !this.online) return no(stale());
-          let slow, hang; this.busy++;
+          let slow, hang;
           const hung = new Promise(done => {
             slow = setTimeout(() => no(n === this.session ? fail('timeout', 'højttaleren svarede ikke') : stale()), OP_MS);
             hang = setTimeout(() => { done(); if (n === this.session) this._drop(); }, HANG_MS);
@@ -222,7 +237,7 @@
             const v = await Promise.race([Promise.resolve().then(fn), hung]);
             if (n === this.session) yes(v); else no(stale());
           } catch (e) { no(n === this.session ? e : stale()); }
-          clearTimeout(slow); clearTimeout(hang); this.busy--;
+          clearTimeout(slow); clearTimeout(hang);
         });
       });
     }
@@ -233,7 +248,11 @@
     }
     _got(s) {
       this.real = s;
-      if (this.switching && s.source === this.switching.to && !('source' in this.pending)) this.switching = null;
+      const w = this.switching, c = this.check;
+      if (w) w.last = Date.now();
+      if (w && s.source === w.to && !('source' in this.pending)) this.switching = null;
+      // Bekræftet, eller standby (null), hvor lydstyrken ikke kan læses
+      if (c && (s.volume == null || volumeStep(s.volume) === volumeStep(c.volume))) { this.check = null; clearTimeout(this.settle); }
     }
     // Under et kildeskift læses der hvert sekund, til højttaleren svarer den nye kilde.
     _watch() {
@@ -241,8 +260,9 @@
       this.watch = setInterval(() => {
         if (!this.switching) return clearInterval(this.watch);
         if (Date.now() - this.switching.at < SWITCH_MS) return this.poll();
-        const to = this.switching.to; this.switching = null; clearInterval(this.watch);
-        this.emit('notswitched', to); this.emit('change');
+        const w = this.switching; this.switching = null; clearInterval(this.watch);
+        // seen: højttaleren har for nylig svaret med en anden kilde. Ellers ved vi det ikke.
+        this.emit('notswitched', { to: w.to, seen: Date.now() - w.last < 3000 }); this.emit('change');
       }, 1000);
     }
     connect() {                        // to hurtige tryk giver ét forsøg
@@ -251,14 +271,12 @@
     }
     async _connect() {
       if (this.online) this.disconnect();
-      const n = ++this.session, old = this.busy ? this.tail : null;
+      const n = ++this.session;
       const r = await this.sp.connect();
       if (n !== this.session) { this.sp.disconnect(); throw fail('stale', 'Forbindelsen blev afbrudt.'); }
-      this.tail = Promise.resolve(); this.polling = 0; this.badReads = 0; this.switching = null; this.wait = null;
+      this.tail = Promise.resolve(); this.polling = 0; this.badReads = 0; this.switching = null; this.check = null;
       this.pending = {}; this.sending = null; this.held = {}; this.real = null;
       this.online = true; this.canControl = false;
-      // Er en handling fra den gamle forbindelse ikke afsluttet, får den et øjeblik til det
-      if (old) await Promise.race([old, new Promise(done => setTimeout(done, 1000))]);
       if (r.control) {
         try { this.real = await this._read(); this.canControl = true; }
         catch (e) {
@@ -280,9 +298,9 @@
       const info = {
         wanted: !!wanted, source: this.real ? this.real.source : null,
         switchingTo: this.switching ? this.switching.to : null,
-        unsent: !!this.sending || Object.keys(this.pending).length > 0
+        unsent: !!this.sending || !!this.check || Object.keys(this.pending).length > 0
       };
-      this.switching = null; this.wait = null;
+      this.switching = null; this.check = null;
       this.online = this.canControl = false; this.real = null; this.pending = {}; this.sending = null; this.held = {};
       this.emit('lost', info);
     }
@@ -290,7 +308,7 @@
       if (!this.canControl) return;
       if ('source' in patch) {
         if (patch.source === this.real.source && !this.switching) return;
-        this.switching = { to: patch.source, at: Date.now() }; this._watch();
+        this.switching = { to: patch.source, at: Date.now(), last: 0 }; this._watch();
       }
       Object.assign(this.pending, patch);
       if (!this.timer) this.timer = setTimeout(() => this._flush(), SEND_MS);
@@ -311,52 +329,57 @@
       // Byte 7-10 sendes kun, når brugeren selv har ændret dem. Ellers kunne en gammel
       // lydstyrke i appen skrue op for højttaleren, efter at telefonen har skruet ned.
       const out = Object.assign({}, this.real, { ledMode: null, ledLevel: null, volume: null, source: null }, p);
-      let error = null, read = false;
-      this.wait = null; clearTimeout(this.settle);
-      try { await this._queue(() => this.sp.writeControl(encode(out))); } catch (e) { error = e; }
+      let failed = null, read = false;
+      // Kun en ny lydstyrke erstatter kontrollen af den forrige
+      if ('volume' in p) { this.check = null; clearTimeout(this.settle); }
+      try { await this._queue(() => this.sp.writeControl(encode(out))); } catch (e) { failed = e; }
       if (n !== this.session) return;
-      try { const s = await this._read(); if (n === this.session) { this._got(s); read = true; } }
-      catch (e) { error = error || e; }
+      try { const s = await this._read(); if (n === this.session) { this._got(s); read = true; } } catch (_) {}
       if (n !== this.session) return;  // en gammel kommando må ikke røre den nye forbindelse
       this.sending = null;
-      // Svarer højttaleren slet ikke under et kildeskift, er det ikke en afvisning. _watch læser videre.
-      if (!read && this.switching) return this.emit('change');
-      const refused = read && this._refused(p, out);
-      // Tog skrivningen lang tid, afgør læsningen bagefter, om den lykkedes
-      const late = read && error && error.code === 'timeout' && !refused;
-      if (late) error = null;
-      if (error && 'source' in p) this.switching = null;
-      if (!error && refused) error = fail('rejected', 'højttaleren beholdt sin indstilling for ' + refused);
-      if (error) this.emit('rejected', error.message);
-      else {
+      // Tre udfald: afvist (højttaleren sagde nej, eller en god læsning viser det), lykkedes, eller vi ved det ikke.
+      // En timeout er ikke et nej: læsningen bagefter afgør det.
+      let no = failed && failed.code !== 'timeout' ? failed.message : null;
+      if (!no && read) { const what = this._refused(p, out); if (what) no = 'højttaleren beholdt sin indstilling for ' + what; }
+      if (no) {
+        if ('source' in p) this.switching = null;
+        this.emit('rejected', no);
+      } else {
         // Firmware uden loudness ignorerer bit 1 og svarer 0. Det er ikke en fejl.
-        if (p.loudOn) this.emit('loudness', this.real.loudOn);
-        this._await(p.volume, n, 3);
+        if (read && p.loudOn) this.emit('loudness', this.real.loudOn);
+        if (p.volume != null && !(read && (this.real.volume == null || volumeStep(this.real.volume) === volumeStep(p.volume))))
+          this.check = { volume: p.volume, good: 0, bad: 0 };
+        // Lydstyrke og kilde følges op for sig. Resten kan vi kun sige, at vi ikke ved
+        if (!read && Object.keys(p).some(k => k !== 'volume' && k !== 'source')) this.emit('unconfirmed', { volume: null });
       }
+      if (this.check) this._verify();
       this.emit('change');
     }
     // Højttaleren ændrer lydstyrken lidt efter svaret. Læs igen, før skyderen flyttes tilbage.
-    _await(volume, n, tries) {
-      const done = () => this.real.volume == null || volumeStep(this.real.volume) === volumeStep(volume);
-      if (volume == null || done()) { this.wait = null; return; }
-      this.wait = volume;
+    // Kommandoen gentages aldrig: en anden værdi kan også komme fra telefonen eller fjernbetjeningen.
+    _verify() {
+      const n = this.session, c = this.check;
+      clearTimeout(this.settle);
       this.settle = setTimeout(async () => {
-        await this.poll();
-        if (n !== this.session || this.wait !== volume) return;
-        if (!done() && tries > 1) return this._await(volume, n, tries - 1);
-        this.wait = null;
-        if (!done()) this.emit('rejected', 'højttaleren beholdt sin lydstyrke');
+        const r = await this.poll();
+        if (n !== this.session || this.check !== c) return;
+        if (r === 'ok') c.good++; else if (r === 'fail') c.bad++;   // en mislykket læsning siger intet om lydstyrken
+        if (c.good < 3 && c.bad < 3) return this._verify();
+        this.check = null;
+        this.emit('unconfirmed', { volume: c.good ? this.real.volume : null });
         this.emit('change');
       }, 400);
     }
+    // 'ok' = ny værdi læst, 'fail' = læsningen mislykkedes, 'skip' = noget andet var i gang
     async poll() {
-      if (!this.canControl || this.sending || this.timer || this.polling) return;
-      const n = this.session; this.polling = n;
+      if (!this.canControl || this.sending || this.timer || this.polling) return 'skip';
+      const n = this.session; let result = 'skip'; this.polling = n;
       try {
         const s = await this._read();
-        if (n === this.session && !this.sending && !this.timer) { this._got(s); this.emit('change'); }
-      } catch (_) { /* næste læsning prøver igen */ }
+        if (n === this.session && !this.sending && !this.timer) { this._got(s); result = 'ok'; this.emit('change'); }
+      } catch (_) { result = 'fail'; }
       if (this.polling === n) this.polling = 0;
+      return result;
     }
   }
 

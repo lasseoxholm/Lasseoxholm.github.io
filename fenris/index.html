@@ -172,7 +172,7 @@ button:disabled{opacity:.4;cursor:default}a{color:inherit;text-decoration:none}
 <div id="toast" role="status" hidden></div>
 </div>
 
-<script src="fenris-ble.js?v=f6db3f51"></script>
+<script src="fenris-ble.js?v=b1dcc394"></script>
 <script src="fenris-demo.js?v=1957abf9"></script>
 <script>
 {
@@ -302,7 +302,8 @@ function use(sp) {
       if (to == null) toast('Forbindelsen er tabt');
     }
     if (type === 'baddata') toast('Højttaleren sender data, som appen ikke forstår. De sidste gyldige værdier vises.');
-    if (type === 'notswitched') toast('Kilden blev ikke skiftet til ' + (F.SOURCES[data] || 'den valgte') + '.');
+    if (type === 'notswitched') toast(data.seen ? 'Kilden blev ikke skiftet til ' + (F.SOURCES[data.to] || 'den valgte') + '.' : 'Kildeskiftet kunne ikke bekræftes.');
+    if (type === 'unconfirmed') toast(data.volume != null ? 'Lydstyrken kunne ikke bekræftes. Højttaleren står på ' + data.volume + '.' : 'Ændringen kunne ikke bekræftes. Den rigtige værdi vises ved næste læsning.');
     if (type === 'rejected') toast('Ændringen gik ikke igennem: ' + data + '. Højttalerens egne værdier vises.');
     if (type === 'loudness') noLoud = !data;
     if (type === 'warning') msg(data);
