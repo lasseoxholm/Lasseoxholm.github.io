@@ -53,7 +53,6 @@ button:disabled{opacity:.4;cursor:default}a{color:inherit;text-decoration:none}
 #spk{position:absolute;right:10px;bottom:0;width:74%;height:calc(100% - 20px);object-fit:contain;object-position:right bottom;padding-bottom:14px;filter:drop-shadow(0 6px 6px #000b)}
 
 #ctl{flex:none}.lab{display:flex;justify-content:space-between;align-items:baseline;font-size:15px}
-#volt{font:600 34px/1 'Barlow Condensed','Arial Narrow',sans-serif;font-variant-numeric:tabular-nums}
 #volr{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:6px;margin:0 -14px}
 .pm{width:44px;height:48px;font-size:28px;font-weight:300;line-height:1;text-align:center}
 #dial{position:relative;height:48px;margin-inline:9px;touch-action:none;cursor:ew-resize;user-select:none;-webkit-user-select:none}
@@ -86,7 +85,7 @@ button:disabled{opacity:.4;cursor:default}a{color:inherit;text-decoration:none}
  </div>
  <div id="ctl">
   <p id="sby" class="soft" style="padding:14px 0 6px;font-size:16px" hidden>Højttaleren ser ud til at være i standby. Tænd den for at styre lydstyrke og kilde.</p>
-  <div class="lab" id="voll" style="padding-top:12px"><span>Lydstyrke</span><span id="volt"></span></div>
+  <div class="lab" id="voll" style="padding-top:12px"><span>Lydstyrke</span></div>
   <div id="volr"><button class="pm" id="vdn" aria-label="Skru ned">−</button><div id="dial" role="slider" tabindex="0" aria-label="Lydstyrke" aria-valuemin="0" aria-valuemax="100"><i id="fill"></i><i id="knob"></i></div><button class="pm" id="vup" aria-label="Skru op">+</button></div>
   <a class="li go" id="h-lydl" href="#lyd" style="border:0"><span>Lyd</span><span id="h-lyd"></span></a>
   <div id="seg"><button>Original</button><button>Varm</button><button>Klar</button><button>Egen</button></div>
@@ -255,7 +254,7 @@ function render() {
   $('modet').textContent = isDemo ? 'Brug rigtig højttaler' : 'Tilbage til demoen';
   drawDemo(); show();
   const v = s && s.volume;
-  $('vdn').disabled = $('vup').disabled = v == null; $('volt').textContent = v == null ? '' : v;
+  $('vdn').disabled = $('vup').disabled = v == null;
   $('dial').setAttribute('aria-valuenow', v || 0); $('dial').setAttribute('aria-disabled', v == null);
   $('knob').style.left = $('fill').style.width = (v || 0) + '%';
   for (const k of ['lyd', 'kilde']) if (!s) $('h-' + k).textContent = '';
