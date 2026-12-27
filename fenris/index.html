@@ -172,8 +172,8 @@ button:disabled{opacity:.4;cursor:default}a{color:inherit;text-decoration:none}
 <div id="toast" role="status" hidden></div>
 </div>
 
-<script src="fenris-ble.js"></script>
-<script src="fenris-demo.js"></script>
+<script src="fenris-ble.js?v=f6db3f51"></script>
+<script src="fenris-demo.js?v=1957abf9"></script>
 <script>
 {
 const F = Fenris, $ = i => document.getElementById(i), demo = new FenrisDemo();
@@ -292,12 +292,16 @@ function drawDemo() {
 }
 
 function use(sp) {
-  ctl = new F.Controller(sp, (type, data) => {
+  const me = ctl = new F.Controller(sp, (type, data) => {
+    if (ctl !== me) return;            // en forbindelse, der er skiftet væk fra
     if (type === 'lost' && !data.wanted) {
       again = true;
-      if (data.source) msg('Højttaleren skiftede til ' + (F.SOURCES[data.source] || 'en anden kilde') + ', og forbindelsen til appen stoppede. Det kan være normalt. Kan den ikke findes igen, så vælg Bluetooth på højttaleren.');
-      else { msg('Forbindelsen er tabt.'); toast('Forbindelsen er tabt'); }
+      const to = data.switchingTo, at = to != null ? to : data.source, bt = 'Kan den ikke findes igen, så vælg Bluetooth på højttaleren.';
+      msg((to != null ? 'Forbindelsen til appen stoppede, da højttaleren skiftede til ' + (F.SOURCES[to] || 'en anden kilde') + '. Det kan være normalt. '
+        : 'Forbindelsen er tabt. ') + (data.unsent && to == null ? 'Den seneste ændring nåede måske ikke frem. ' : '') + (at > 0 ? bt : ''));
+      if (to == null) toast('Forbindelsen er tabt');
     }
+    if (type === 'baddata') toast('Højttaleren sender data, som appen ikke forstår. De sidste gyldige værdier vises.');
     if (type === 'notswitched') toast('Kilden blev ikke skiftet til ' + (F.SOURCES[data] || 'den valgte') + '.');
     if (type === 'rejected') toast('Ændringen gik ikke igennem: ' + data + '. Højttalerens egne værdier vises.');
     if (type === 'loudness') noLoud = !data;
@@ -306,10 +310,12 @@ function use(sp) {
   });
 }
 async function connect() {
+  const me = ctl;
   busy = true; noLoud = false; msg(); render();
-  try { await ctl.connect(); again = false; }
+  try { await me.connect(); if (ctl !== me) return; again = false; }
   catch (e) {
-    if (e.code === 'timeout') e.code = 'notfound';
+    if (ctl !== me) return;
+    if (e.code === 'timeout' || e.code === 'stale') e.code = 'notfound';
     msg({ notfound: e.message + ' Vælg Bluetooth på højttaleren, og luk andre apps, der er forbundet til den.',
       unsupported: e.message + ' På iPhone: Åbn PolyBLE én gang, og slå den til for siden under Indstillinger → Apps → Safari → Udvidelser.',
       standalone: e.message + ' Læg den på hjemmeskærmen igen med "Åbn som webapp" slået fra.',
@@ -336,7 +342,7 @@ $('d-rej').onclick = () => { demo.corruptNext = true; drawDemo(); toast('Den næ
 $('d-drop').onclick = () => demo.drop();
 $('d-pow').onclick = () => demo.powerCycle();
 $('d-bt').onclick = () => { demo.chooseBluetooth(); toast('Bluetooth er valgt på højttaleren'); };
-$('mode').onclick = () => { ctl.disconnect(); isDemo = !isDemo; use(isDemo ? demo : new F.BleSpeaker()); msg(); again = false; seen = !isDemo && mem.get('fenris-har') === true; location.hash = 'hjem'; if (isDemo) connect(); else { render(); } };
+$('mode').onclick = () => { ctl.disconnect(); busy = false; isDemo = !isDemo; use(isDemo ? demo : new F.BleSpeaker()); msg(); again = false; seen = !isDemo && mem.get('fenris-har') === true; location.hash = 'hjem'; if (isDemo) connect(); else { render(); } };
 
 /* Sider. Lyd, kilde og lys kræver, at højttaleren kan styres; ellers vises forsiden. */
 const PAGES = [...document.querySelectorAll('.pg')].map(p => p.id.slice(2));

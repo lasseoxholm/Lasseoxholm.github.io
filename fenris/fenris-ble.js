@@ -11,6 +11,9 @@
   const POLL_MS = 5000;            // læsning, mens appen er åben. Virkningen på AAC er ikke målt
   const SEND_MS = 150;             // mindste tid mellem to skrivninger
 
+  const CONNECT_MS = 12000;        // hele forbindelsen: forbind, find tjeneste, find værdi
+  const OP_MS = 5000;              // så længe venter brugeren på én læsning eller skrivning
+  const HANG_MS = 12000;           // hænger den stadig, lukkes forbindelsen. PolyBLE giver selv op efter 10 sek.
   const SWITCH_MS = 10000;         // så længe ventes der på et kildeskift
   const DEVICE_KEY = 'fenris-enhed';
   const LED_MIN = 10;              // laveste LED-styrke i %. Foreløbigt tal, som skal ses på højttaleren
@@ -35,31 +38,38 @@
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
   function encode(s) {
+    if (!Array.isArray(s.eq) || s.eq.length !== 5 || !s.eq.every(Number.isFinite)) throw fail('data', 'EQ-værdierne er ugyldige');
     const b = new Uint8Array(SIZE);
     b[0] = VERSION;
     b[1] = (s.eqOn ? 1 : 0) | (s.loudOn ? 2 : 0);
     for (let i = 0; i < 5; i++) b[2 + i] = clamp(Math.round(s.eq[i]), EQ_MIN, EQ_MAX) & 0xff;
-    for (const k in OPTIONAL) b[OPTIONAL[k]] = s[k] == null ? KEEP : s[k];
+    for (const k in OPTIONAL) {
+      // Kontrolleres før de lægges i en byte, hvor 300 ellers ville blive til 44
+      if (s[k] != null && !(Number.isInteger(s[k]) && s[k] >= 0 && s[k] < KEEP)) throw fail('data', k + ' er ugyldig');
+      b[OPTIONAL[k]] = s[k] == null ? KEEP : s[k];
+    }
     if (b[8] < LED_MIN) b[8] = LED_MIN;
     b[11] = 0;
+    const bad = validate(b);
+    if (bad) throw fail('data', bad);
     return b;
   }
 
   function decode(view) {
     const b = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-    if (b.length !== SIZE) throw new Error('Styreværdien er ' + b.length + ' bytes, ikke ' + SIZE);
-    if (b[0] !== VERSION) throw new Error('Ukendt protokolversion ' + b[0]);
+    const bad = check(b);
+    if (bad) throw fail('data', bad);
     const s = { eqOn: !!(b[1] & 1), loudOn: !!(b[1] & 2), eq: [] };
     for (let i = 0; i < 5; i++) s.eq.push((b[2 + i] << 24) >> 24);
-    s.codec = CODECS[b[11]] || null;
+    s.codec = CODECS[b[11]] || null;   // kun et mærke i appen, så en ukendt codec spærrer ikke for styringen
     for (const k in OPTIONAL) s[k] = b[OPTIONAL[k]] === KEEP ? null : b[OPTIONAL[k]];
     return s;
   }
 
-  // De samme kontroller skal ligge i firmwaren. Hele beskeden afvises, hvis én byte er ugyldig.
-  function validate(b) {
-    if (b.length !== SIZE) return 'forkert længde';
-    if (b[0] !== VERSION) return 'forkert version';
+  // Byte 0-10: samme regler ved læsning og skrivning
+  function check(b) {
+    if (b.length !== SIZE) return 'forkert længde (' + b.length + ')';
+    if (b[0] !== VERSION) return 'ukendt protokolversion ' + b[0];
     if (b[1] & ~3) return 'ukendte bits i byte 1';
     for (let i = 2; i < 7; i++) {
       const v = (b[i] << 24) >> 24;
@@ -69,9 +79,10 @@
     if (b[8] !== KEEP && b[8] > 100) return 'LED-lysstyrke over 100';
     if (b[9] !== KEEP && b[9] > 100) return 'lydstyrke over 100';
     if (b[10] !== KEEP && !(b[10] in SOURCES)) return 'ukendt kilde';
-    if (b[11] !== 0) return 'byte 11 er ikke 0';
     return null;
   }
+  // De samme kontroller skal ligge i firmwaren. Hele beskeden afvises, hvis én byte er ugyldig.
+  const validate = b => check(b) || (b[11] !== 0 ? 'byte 11 er ikke 0' : null);
 
   function fail(code, text) { const e = new Error(text); e.code = code; return e; }
   function timeout(p, ms, text) {
@@ -82,25 +93,31 @@
 
   /* Rigtig forbindelse. Samme metoder som DemoSpeaker i fenris-demo.js. */
   class BleSpeaker {
-    constructor() { this.device = null; this.onlost = null; this.control = null; this.known = new WeakSet(); }
+    constructor() { this.device = null; this.onlost = null; this.control = null; this.known = new WeakSet(); this.run = 0; this.live = 0; }
     _use(device) {
       this.device = device;
       if (this.known.has(device)) return;
       this.known.add(device);
-      device.addEventListener('gattserverdisconnected', () => this.device === device && this.onlost && this.onlost());
+      device.addEventListener('gattserverdisconnected', () => {
+        // Et forsinket signal fra en gammel forbindelse må ikke lukke den nye
+        if (this.device !== device || device.gatt.connected) return;
+        this.live = 0; if (this.onlost) this.onlost();
+      });
     }
     // Finder højttaleren fra sidst uden at vise listen. PolyBLE husker godkendte enheder pr. adresse.
     async recall() {
       try {
-        const id = root.localStorage.getItem(DEVICE_KEY), bt = root.navigator.bluetooth;
+        const run = this.run, id = root.localStorage.getItem(DEVICE_KEY), bt = root.navigator.bluetooth;
         if (!id || !bt || !bt.getDevices) return false;
         const d = (await timeout(bt.getDevices(), 3000, '')).find(x => x.id === id);
-        if (d) this._use(d);
-        return !!d;
+        if (!d || this.device || run !== this.run) return false;   // brugeren er selv gået i gang imens
+        this._use(d);
+        return true;
       } catch (_) { return false; }
     }
     // Skal kaldes direkte fra et tryk.
     async connect() {
+      const run = ++this.run;          // hvert forsøg har sit nummer. Kun det nyeste må ændre noget
       const nav = root.navigator || {}, bt = nav.bluetooth;   // i Safari leveres den af PolyBLE
       if (!bt && nav.standalone) throw fail('standalone', 'PolyBLE er ikke aktiv, når appen er åbnet som webapp.');
       if (!bt) throw fail('unsupported', 'Siden har ikke adgang til Bluetooth.');
@@ -110,42 +127,61 @@
             // Kun tjenestens ID, aldrig navnet: den endelige firmware kan annoncere uden navn
             filters: [{ services: [SERVICE] }]
           });
+          if (run !== this.run) throw fail('stale', 'Forsøget blev afbrudt.');
           this._use(d);
           try { root.localStorage.setItem(DEVICE_KEY, d.id); } catch (_) {}
         } catch (e) {
+          if (e.code === 'stale') throw e;
           if (e.name === 'NotFoundError') throw fail('notfound', 'Ingen højttaler blev valgt.');
           if (e.name === 'SecurityError') throw fail('blocked', 'Siden har ikke lov til at bruge Bluetooth her.');
           if (e.name === 'NotSupportedError') throw fail('unsupported', 'Bluetooth er slået fra, eller PolyBLE har ikke fået adgang til det.');
           throw e;
         }
       }
+      const device = this.device; this.live = run; this.control = null;
+      const current = () => { if (run !== this.run) throw fail('stale', 'Forsøget blev afbrudt.'); };
       try {
         const setup = (async () => {
-          const server = await this.device.gatt.connect();
-          const service = await server.getPrimaryService(SERVICE);
-          try { this.control = await service.getCharacteristic(CONTROL); }
-          catch (e) { if (e.name !== 'NotFoundError') throw e; this.control = null; }
+          const server = await device.gatt.connect();
+          // Lykkes et opgivet forsøg alligevel, lukkes det, medmindre et nyere bruger enheden
+          if (run !== this.run && !this.live) { try { device.gatt.disconnect(); } catch (_) {} }
+          current();
+          const service = await server.getPrimaryService(SERVICE); current();
+          let control = null;
+          try { control = await service.getCharacteristic(CONTROL); }
+          catch (e) { if (e.name !== 'NotFoundError') throw e; }
+          current(); this.control = control;
         })();
         setup.catch(() => {});
-        await timeout(setup, 12000, 'Højttaleren svarede ikke.');
+        await timeout(setup, CONNECT_MS, 'Højttaleren svarede ikke.');
       } catch (e) {
-        try { this.device.gatt.disconnect(); } catch (_) {}
-        this.device = null;            // næste tryk søger forfra
+        if (run === this.run) {
+          this.run++; this.live = 0; this.device = null;   // næste tryk søger forfra
+          try { device.gatt.disconnect(); } catch (_) {}
+        }
         throw typeof e.code === 'string' ? e : fail('notfound', 'Højttaleren kunne ikke nås.');
       }
       return { control: !!this.control };
     }
-    disconnect() { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); }
-    readControl() { return timeout(this.control.readValue(), 5000, 'Læsning tog for lang tid.'); }
-    // Skrivning med svar, så en ATT-fejl (planen er 0x13) når frem. Ældre browsere har kun writeValue.
-    writeControl(b) {
+    disconnect() {
+      this.run++; this.live = 0; this.control = null;
+      if (this.device) { try { this.device.gatt.disconnect(); } catch (_) {} }
+    }
+    // Uden timeout her: Controller skal vide, hvornår selve Bluetooth-handlingen er slut.
+    readControl() { return this.control.readValue(); }
+    // Skrivning med svar, så en ATT-fejl (0x13) når frem. Ældre browsere har kun writeValue.
+    async writeControl(b) {
       const c = this.control;
-      return timeout(c.writeValueWithResponse ? c.writeValueWithResponse(b) : c.writeValue(b), 5000, 'højttaleren svarede ikke')
-        .catch(e => { throw typeof e.code === 'string' ? e : fail('rejected', 'højttaleren tog ikke imod den'); });
+      try { await (c.writeValueWithResponse ? c.writeValueWithResponse(b) : c.writeValue(b)); }
+      catch (e) { throw typeof e.code === 'string' ? e : fail('rejected', 'højttaleren tog ikke imod den'); }
     }
   }
 
-  /* Styring: samler ændringer, sender højst hver 150 ms og læser altid værdien tilbage. */
+  /* Styring: samler ændringer, sender højst hver 150 ms og læser altid værdien tilbage.
+     real    = det, højttaleren sidst har bekræftet
+     sending = ønsker, der er på vej. pending = ønsker, der endnu ikke er sendt
+     session = nummer på forbindelsen. Alt fra en gammel forbindelse kasseres og sendes aldrig igen,
+               så en gammel lydstyrke ikke kan skrue op bagefter. */
   class Controller {
     constructor(speaker, emit) {
       this.sp = speaker; this.emit = emit;
@@ -154,6 +190,7 @@
       this.wait = null;                // lydstyrke, som højttaleren endnu ikke er nået til
       this.online = false; this.canControl = false;
       this.timer = 0; this.tail = Promise.resolve();
+      this.session = 0; this.busy = 0; this.polling = 0; this.badReads = 0; this.connecting = null;
       speaker.onlost = () => this._lost();
     }
     // Værdien, som brugeren skal se: højttalerens plus det, der endnu ikke er sendt.
@@ -169,8 +206,31 @@
     }
     hold(key, v) { this.held[key] = v; }
     release(key) { delete this.held[key]; this.emit('change'); }
-    // GATT tåler kun én handling ad gangen.
-    _queue(fn) { const p = this.tail.then(fn); this.tail = p.catch(() => {}); return p; }
+    // GATT tåler kun én handling ad gangen. Næste begynder først, når den forrige virkelig er slut,
+    // også selv om brugeren har fået besked om, at den tog for lang tid.
+    _queue(fn) {
+      const n = this.session, stale = () => fail('stale', 'Forbindelsen blev afbrudt.');
+      return new Promise((yes, no) => {
+        this.tail = this.tail.then(async () => {
+          if (n !== this.session || !this.online) return no(stale());
+          let slow, hang; this.busy++;
+          const hung = new Promise(done => {
+            slow = setTimeout(() => no(n === this.session ? fail('timeout', 'højttaleren svarede ikke') : stale()), OP_MS);
+            hang = setTimeout(() => { done(); if (n === this.session) this._drop(); }, HANG_MS);
+          });
+          try {
+            const v = await Promise.race([Promise.resolve().then(fn), hung]);
+            if (n === this.session) yes(v); else no(stale());
+          } catch (e) { no(n === this.session ? e : stale()); }
+          clearTimeout(slow); clearTimeout(hang); this.busy--;
+        });
+      });
+    }
+    async _read() {
+      const v = await this._queue(() => this.sp.readControl());
+      try { const s = decode(v); this.badReads = 0; return s; }
+      catch (e) { if (++this.badReads === 3) this.emit('baddata', e.message); throw e; }
+    }
     _got(s) {
       this.real = s;
       if (this.switching && s.source === this.switching.to && !('source' in this.pending)) this.switching = null;
@@ -185,23 +245,46 @@
         this.emit('notswitched', to); this.emit('change');
       }, 1000);
     }
-    async connect() {
-      const r = await this.sp.connect(); this.switching = null; this.wait = null;
-      this.online = true; this.canControl = false; this.pending = {}; this.sending = null; this.real = null;
+    connect() {                        // to hurtige tryk giver ét forsøg
+      if (!this.connecting) this.connecting = this._connect().finally(() => { this.connecting = null; });
+      return this.connecting;
+    }
+    async _connect() {
+      if (this.online) this.disconnect();
+      const n = ++this.session, old = this.busy ? this.tail : null;
+      const r = await this.sp.connect();
+      if (n !== this.session) { this.sp.disconnect(); throw fail('stale', 'Forbindelsen blev afbrudt.'); }
+      this.tail = Promise.resolve(); this.polling = 0; this.badReads = 0; this.switching = null; this.wait = null;
+      this.pending = {}; this.sending = null; this.held = {}; this.real = null;
+      this.online = true; this.canControl = false;
+      // Er en handling fra den gamle forbindelse ikke afsluttet, får den et øjeblik til det
+      if (old) await Promise.race([old, new Promise(done => setTimeout(done, 1000))]);
       if (r.control) {
-        try { this.real = decode(await this._queue(() => this.sp.readControl())); this.canControl = true; }
-        catch (e) { if (!this.online) throw e; this.emit('warning', 'Styring er slået fra: ' + e.message); }
+        try { this.real = await this._read(); this.canControl = true; }
+        catch (e) {
+          if (n !== this.session) throw fail('stale', 'Forbindelsen blev afbrudt.');
+          if (e.code !== 'data') { this.disconnect(); throw fail('notfound', 'Højttaleren svarede ikke.'); }
+          this.emit('warning', 'Styring er slået fra: ' + e.message);
+        }
       }
+      if (n !== this.session) throw fail('stale', 'Forbindelsen blev afbrudt.');
       this.emit('change');
     }
-    disconnect() { this.sp.disconnect(); this._lost(true); }
+    // _lost først: browseren melder ellers vores egen afbrydelse som et uventet tab.
+    disconnect() { if (this.online) this._lost(true); else this.session++; this.sp.disconnect(); }
+    _drop() { this._lost(); this.sp.disconnect(); }
     _lost(wanted) {
       if (!this.online) return;
+      this.session++;
       clearTimeout(this.timer); this.timer = 0; clearInterval(this.watch); clearTimeout(this.settle);
-      const source = this.switching ? this.switching.to : this.real && this.real.source;
+      const info = {
+        wanted: !!wanted, source: this.real ? this.real.source : null,
+        switchingTo: this.switching ? this.switching.to : null,
+        unsent: !!this.sending || Object.keys(this.pending).length > 0
+      };
       this.switching = null; this.wait = null;
       this.online = this.canControl = false; this.real = null; this.pending = {}; this.sending = null; this.held = {};
-      this.emit('lost', { wanted, source });
+      this.emit('lost', info);
     }
     set(patch) {
       if (!this.canControl) return;
@@ -213,43 +296,67 @@
       if (!this.timer) this.timer = setTimeout(() => this._flush(), SEND_MS);
       this.emit('change');
     }
+    // Blev alt det, brugeren bad om, til noget? null = ja, ellers navnet på det første, der ikke gjorde.
+    _refused(p, out) {
+      const r = this.real;
+      if (r.eqOn !== !!out.eqOn || r.eq.join() !== out.eq.join() || (r.loudOn && !out.loudOn)) return 'lyden';
+      if (p.ledMode != null && r.ledMode != null && r.ledMode !== p.ledMode) return 'lyset';
+      if (p.ledLevel != null && r.ledLevel != null && r.ledLevel !== Math.max(LED_MIN, p.ledLevel)) return 'lyset';
+      return null;
+    }
     async _flush() {
       if (this.sending) { this.timer = setTimeout(() => this._flush(), 50); return; }
       this.timer = 0;
-      const p = this.sending = this.pending; this.pending = {};
+      const n = this.session, p = this.sending = this.pending; this.pending = {};
       // Byte 7-10 sendes kun, når brugeren selv har ændret dem. Ellers kunne en gammel
       // lydstyrke i appen skrue op for højttaleren, efter at telefonen har skruet ned.
       const out = Object.assign({}, this.real, { ledMode: null, ledLevel: null, volume: null, source: null }, p);
       let error = null, read = false;
       this.wait = null; clearTimeout(this.settle);
       try { await this._queue(() => this.sp.writeControl(encode(out))); } catch (e) { error = e; }
-      try { if (this.online) { this._got(decode(await this._queue(() => this.sp.readControl()))); read = true; } }
+      if (n !== this.session) return;
+      try { const s = await this._read(); if (n === this.session) { this._got(s); read = true; } }
       catch (e) { error = error || e; }
+      if (n !== this.session) return;  // en gammel kommando må ikke røre den nye forbindelse
       this.sending = null;
-      if (!this.online) return;
       // Svarer højttaleren slet ikke under et kildeskift, er det ikke en afvisning. _watch læser videre.
       if (!read && this.switching) return this.emit('change');
+      const refused = read && this._refused(p, out);
+      // Tog skrivningen lang tid, afgør læsningen bagefter, om den lykkedes
+      const late = read && error && error.code === 'timeout' && !refused;
+      if (late) error = null;
       if (error && 'source' in p) this.switching = null;
-      // Højttaleren ændrer lydstyrken lidt efter svaret. Læs igen, før skyderen flyttes tilbage.
-      if (!error && p.volume != null && this.real.volume != null && this.real.volume !== p.volume) {
-        this.wait = p.volume;
-        this.settle = setTimeout(async () => { await this.poll(); this.wait = null; this.emit('change'); }, 400);
-      }
-      // Firmwaren sender måske ingen fejlkode. Så ses en afvisning kun ved, at EQ ikke blev som sendt.
-      const r = this.real;
-      if (!error && (r.eqOn !== !!out.eqOn || r.eq.join() !== out.eq.join() || (r.loudOn && !out.loudOn)))
-        error = new Error('højttaleren beholdt sine værdier');
+      if (!error && refused) error = fail('rejected', 'højttaleren beholdt sin indstilling for ' + refused);
       if (error) this.emit('rejected', error.message);
-      // Firmware uden loudness ignorerer bit 1 og svarer 0. Det er ikke en fejl.
-      else if (p.loudOn) this.emit('loudness', this.real.loudOn);
+      else {
+        // Firmware uden loudness ignorerer bit 1 og svarer 0. Det er ikke en fejl.
+        if (p.loudOn) this.emit('loudness', this.real.loudOn);
+        this._await(p.volume, n, 3);
+      }
       this.emit('change');
     }
+    // Højttaleren ændrer lydstyrken lidt efter svaret. Læs igen, før skyderen flyttes tilbage.
+    _await(volume, n, tries) {
+      const done = () => this.real.volume == null || volumeStep(this.real.volume) === volumeStep(volume);
+      if (volume == null || done()) { this.wait = null; return; }
+      this.wait = volume;
+      this.settle = setTimeout(async () => {
+        await this.poll();
+        if (n !== this.session || this.wait !== volume) return;
+        if (!done() && tries > 1) return this._await(volume, n, tries - 1);
+        this.wait = null;
+        if (!done()) this.emit('rejected', 'højttaleren beholdt sin lydstyrke');
+        this.emit('change');
+      }, 400);
+    }
     async poll() {
-      if (!this.canControl || this.sending || this.timer) return;
+      if (!this.canControl || this.sending || this.timer || this.polling) return;
+      const n = this.session; this.polling = n;
       try {
-        const s = decode(await this._queue(() => this.sp.readControl()));
-        if (this.online && !this.sending && !this.timer) { this._got(s); this.emit('change'); }
+        const s = await this._read();
+        if (n === this.session && !this.sending && !this.timer) { this._got(s); this.emit('change'); }
       } catch (_) { /* næste læsning prøver igen */ }
+      if (this.polling === n) this.polling = 0;
     }
   }
 

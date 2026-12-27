@@ -45,7 +45,7 @@
       return { control: this.firmware !== 'nocontrol' };
     }
     _need() { if (!this.connected) throw new Error('Forbindelsen er afbrudt.'); }
-    disconnect() { this.connected = false; }
+    disconnect() { this.drop(); }     // som i browseren: egen afbrydelse udløser også signalet
     drop() { const was = this.connected; this.connected = false; if (was && this.onlost) this.onlost(); }
     async readControl() { await wait(30); this._need(); const b = this.ram.slice(); b[11] = this.playing && !this.standby && b[10] === 0 && !this.moving ? (this.sbc ? 1 : 2) : 0; 
       if (this.moving) b[10] = F.KEEP;
